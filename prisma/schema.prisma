@@ -1,0 +1,159 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum NotificationChannel {
+  EMAIL
+  SMS
+  WEBHOOK
+}
+
+enum NotificationStatus {
+  PENDING
+  PROCESSING
+  SENT
+  FAILED
+  RETRYING
+  DEAD
+}
+
+enum NotificationEventStatus {
+  RECEIVED
+  DISPATCHED
+  FAILED
+}
+
+model NotificationEvent {
+  id              String                  @id @default(uuid())
+  externalEventId String                  @unique
+  eventType       String
+  source          String
+  payload         Json
+  status          NotificationEventStatus @default(RECEIVED)
+  error           String?
+  occurredAt      DateTime
+  dispatchedAt    DateTime?
+  createdAt       DateTime                @default(now())
+  updatedAt       DateTime                @updatedAt
+
+  notifications Notification[]
+
+  @@index([eventType])
+  @@index([status, createdAt])
+}
+
+model Notification {
+  id              String              @id @default(uuid()) // notificationId
+  eventId         String
+  event           NotificationEvent   @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  userId          String
+  notificationType String
+  channel         NotificationChannel
+  status          NotificationStatus  @default(PENDING)
+  idempotencyKey  String              @unique
+  payload         Json
+  templateKey     String?
+  provider        String?
+  retryCount      Int                 @default(0)
+  maxRetries      Int                 @default(5)
+  nextAttemptAt   DateTime?
+  lastError       String?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  processedAt     DateTime?
+  failedAt        DateTime?
+
+  attempts NotificationAttempt[]
+
+  @@index([status, nextAttemptAt])
+  @@index([userId, createdAt])
+  @@index([eventId, channel])
+  @@index([channel, status])
+  @@unique([eventId, userId, channel, notificationType], name: "uniq_notification_job")
+}
+
+model NotificationAttempt {
+  id              String             @id @default(uuid())
+  notificationId  String
+  notification    Notification       @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  attemptNumber   Int
+  status          NotificationStatus
+  workerId        String?
+  provider        String?
+  providerMessageId String?
+  providerResponse Json?
+  errorCode       String?
+  errorMessage    String?
+  startedAt       DateTime           @default(now())
+  endedAt         DateTime?
+  durationMs      Int?
+
+  @@index([notificationId, attemptNumber])
+  @@index([startedAt])
+}
+
+model NotificationTemplate {
+  id        String              @id @default(uuid())
+  key       String
+  channel   NotificationChannel
+  locale    String              @default("en")
+  subject   String?
+  body      String
+  version   Int                 @default(1)
+  enabled   Boolean             @default(true)
+  metadata  Json?
+  createdAt DateTime            @default(now())
+  updatedAt DateTime            @updatedAt
+
+  @@unique([key, channel, locale, version])
+  @@index([key, channel, enabled])
+}
+
+model NotificationPreference {
+  id        String               @id @default(uuid())
+  userId    String
+  eventType String
+  channel   NotificationChannel
+  enabled   Boolean              @default(true)
+  metadata  Json?
+  createdAt DateTime             @default(now())
+  updatedAt DateTime             @updatedAt
+
+  @@unique([userId, eventType, channel])
+  @@index([userId])
+}
+
+model NotificationConfiguration {
+  id          String               @id @default(uuid())
+  key         String               @unique
+  channel     NotificationChannel?
+  eventType   String?
+  enabled     Boolean              @default(true)
+  config      Json
+  description String?
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  @@index([channel, enabled])
+}
+
+model NotificationProviderConfiguration {
+  id        String              @id @default(uuid())
+  channel   NotificationChannel
+  provider  String
+  enabled   Boolean             @default(true)
+  isDefault Boolean             @default(false)
+  config    Json
+  rateLimit Int?
+  rateWindowSec Int?
+  createdAt DateTime            @default(now())
+  updatedAt DateTime            @updatedAt
+
+  @@unique([channel, provider])
+  @@index([channel, enabled])
+}
